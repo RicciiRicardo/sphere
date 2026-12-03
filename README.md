@@ -60,6 +60,23 @@ Sphere is also a connector (an MCP server at `/mcp`) you can add to Claude (Sett
 
 It gives the app two tools. **send_to_sphere** takes a conversation (or the app's summary of it) when you say "send this to Sphere"; Mily reads it into the team memory by the same rules as imported history. **search_sphere_memory** lets the app look up the team's shared memory; items locked 🔒 to the email seats are never returned, and the connector can't reach email or calendar. Connected apps are listed in the same place with a **Disconnect** button, and **Sign out everywhere** disconnects them all. Set `PUBLIC_URL` if Sphere is served from an address other than the one requests arrive on.
 
+## Device mode
+
+**Device mode** (top bar on a computer, ☰ menu on a phone, or `/?device=1`) shows the team the way the Sphere device will: full screen, with the agent who is speaking on a glowing ball. Each agent has its own character; the mouth follows its voice, the ring under the ball takes its colour, and the status says whether it's listening, thinking or talking. When several seats work on a turn, they circle the ball and each takes the ball as it speaks. Captions show what's being said (CC turns them off).
+
+The keys copy the device: six seat keys on the inner arc and Team, Live, Talk and Brief on the outer arc. A seat key sends your next messages to that agent alone ("Claude, …"); Team goes back to the whole team. The keyboard does the same, and the prototype device's physical keys will send these keystrokes:
+
+| Key | Does |
+| --- | --- |
+| 1 to 6 | Pick that seat (again to release) |
+| T | Whole team |
+| L | Live on or off |
+| Space | Talk, then Space again to send |
+| B | Morning briefing |
+| Esc | Leave device mode |
+
+The screen stays on while device mode is open. The characters are placeholders until the designed ones arrive. Long-press the installed app's icon for a shortcut straight into device mode.
+
 ## Install on your phone
 
 Sphere installs as an app with its own icon and opens full screen, without the browser bar. On iPhone: open the site in Safari, tap Share, then **Add to Home Screen**. On Android: open it in Chrome and tap **Install app** (or menu → Add to Home screen). The app always loads the latest version (nothing is cached), and shows a short notice when the phone is offline. The installed app keeps its own sign-in, so you sign in once inside it.

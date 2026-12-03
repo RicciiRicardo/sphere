@@ -796,3 +796,251 @@ a.button-link {
   overflow: auto;
   font-size: 0.85em;
 }
+
+/* Device mode: the team on a ball, laid out like the Sphere device. The stage
+   is drawn at 400 x 740 and scaled to fit, so it looks the same on a phone and
+   a desktop. Always dark, like the device. */
+.device {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: radial-gradient(ellipse at 50% 35%, #1a1d26 0%, #0b0c10 70%);
+  color: #e8eaf0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dv-stage {
+  position: relative;
+  flex: none;
+  transform-origin: center;
+}
+.dv-top {
+  position: absolute;
+  inset: 12px 14px auto 14px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dv-top .spacer {
+  flex: 1;
+}
+.dv-icon {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8eaf0;
+  border: 0;
+  border-radius: 10px;
+  min-width: 40px;
+  height: 36px;
+  font-size: 14px;
+  padding: 0 10px;
+}
+.dv-icon[aria-pressed="false"] {
+  opacity: 0.5;
+}
+.dv-name {
+  position: absolute;
+  top: 66px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.dv-seat-name {
+  font-size: 22px;
+  font-weight: 600;
+}
+.dv-status {
+  font-size: 13px;
+  color: #a7acb8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dv-dots::after {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 6px;
+  background: radial-gradient(circle, var(--ring) 2.5px, transparent 3px) 0 0 / 6px 6px repeat-x;
+  animation: dv-dots 1s steps(4) infinite;
+  clip-path: inset(0 100% 0 0);
+}
+@keyframes dv-dots {
+  to {
+    clip-path: inset(0 -10% 0 0);
+  }
+}
+.dv-well {
+  position: absolute;
+  left: 115px;
+  top: 326px;
+  width: 170px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--ring);
+  box-shadow:
+    0 0 18px var(--ring),
+    inset 0 0 14px var(--ring);
+  background: #07080b;
+  transition:
+    border-color 0.4s,
+    box-shadow 0.4s;
+}
+.dv-ball {
+  position: absolute;
+  animation: dv-float 3.6s ease-in-out infinite;
+  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 22px color-mix(in srgb, var(--ring) 45%, transparent));
+}
+.dv-ball .avatar {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+@keyframes dv-float {
+  0%,
+  100% {
+    transform: translateY(-6px);
+  }
+  50% {
+    transform: translateY(6px);
+  }
+}
+.dv-moon {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  box-shadow: 0 0 10px currentColor;
+  opacity: 0.85;
+}
+.dv-moon.thinking {
+  animation: dv-pulse 1s ease-in-out infinite;
+}
+@keyframes dv-pulse {
+  50% {
+    transform: scale(1.35);
+    opacity: 1;
+  }
+}
+.dv-key {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  margin: -30px 0 0 -30px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 -4px 0 rgba(0, 0, 0, 0.25),
+    0 4px 10px rgba(0, 0, 0, 0.4);
+  transition:
+    transform 0.08s,
+    box-shadow 0.2s;
+  overflow: hidden;
+}
+.dv-key:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 2px 4px rgba(0, 0, 0, 0.4);
+}
+.dv-key.seat.picked {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+.dv-key.seat.speaking {
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.25),
+    0 0 18px currentColor;
+}
+.dv-key.seat.off {
+  opacity: 0.4;
+}
+.dv-key.control {
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  background: #2b2f3a;
+  font-size: 12px;
+}
+.dv-key.control.on {
+  background: #3a3f4c;
+  box-shadow:
+    inset 0 0 0 2px var(--ring),
+    0 0 12px color-mix(in srgb, var(--ring) 50%, transparent);
+}
+.dv-key:disabled {
+  opacity: 0.45;
+}
+.dv-bottom {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 500px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dv-caption {
+  margin: 0;
+  min-height: 66px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.4;
+  color: #e8eaf0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.dv-note {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: #a7acb8;
+}
+.dv-note.error {
+  color: #ff8a80;
+}
+.dv-compose {
+  display: flex;
+  gap: 8px;
+}
+.dv-compose input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8eaf0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 16px;
+}
+.dv-compose button {
+  border-radius: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dv-ball,
+  .dv-moon.thinking,
+  .dv-dots::after {
+    animation: none;
+  }
+}
