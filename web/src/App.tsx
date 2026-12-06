@@ -50,6 +50,8 @@ import {
 } from "./voice";
 import { canRecord, liveMic, recordOnce } from "./mic";
 import { batches, readExport } from "./importers";
+import { colorFor } from "./colors";
+import { DeviceMode } from "./device/DeviceMode";
 
 interface Turn {
   id: string;
@@ -68,17 +70,6 @@ interface Turn {
   private?: boolean;
   review?: MailReview;
 }
-
-const SEAT_COLORS: Record<string, string> = {
-  claude: "#d97757",
-  muse: "#4f7cff",
-  perplexity: "#20b8a6",
-  grok: "#a0a4ad",
-  chatgpt: "#10a37f",
-  gemini: "#8e75ff",
-};
-const FALLBACK_COLORS = ["#c678dd", "#e5a03c", "#e06c75", "#56b6c2"];
-const colorFor = (id: string, i = 0) => SEAT_COLORS[id] ?? FALLBACK_COLORS[i % FALLBACK_COLORS.length];
 
 const KIND_LABELS: Record<string, string> = {
   person: "People and organizations",
@@ -268,6 +259,12 @@ export function App() {
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<"none" | "team" | "memory">("none");
   const [menuOpen, setMenuOpen] = useState(false);
+  // Device mode: the team on a full-screen ball (see device/DeviceMode.tsx).
+  // A picked seat gets the next message on its own ("Claude, …").
+  const [deviceOn, setDeviceOn] = useState(() => new URLSearchParams(location.search).get("device") === "1");
+  const [devicePick, setDevicePick] = useState<string | null>(null);
+  const devicePickRef = useRef<string | null>(null);
+  devicePickRef.current = deviceOn ? devicePick : null;
   // On a phone the top bar's buttons can wrap to a second row; the Team and
   // Memory panels open just below it rather than over those buttons.
   const topbar = useRef<HTMLElement>(null);
@@ -325,8 +322,10 @@ export function App() {
 
   const send = useCallback(
     async (text: string, mode: TurnMode = "auto", interrupted?: Interruption) => {
-      const clean = text.trim();
+      let clean = text.trim();
       if (!clean || busy) return;
+      const picked = seatsRef.current.find((s) => s.id === devicePickRef.current);
+      if (picked && mode === "auto" && !clean.toLowerCase().startsWith(picked.name.toLowerCase())) clean = `${picked.name}, ${clean}`;
       const abort = new AbortController();
       turnAbort.current = abort;
       setDraft("");
@@ -643,6 +642,62 @@ export function App() {
 
   const chair = seats.find((s) => s.is_chair);
 
+  const setDeviceUrl = (on: boolean) => {
+    const url = new URL(location.href);
+    if (on) url.searchParams.set("device", "1");
+    else url.searchParams.delete("device");
+    history.replaceState(null, "", url);
+  };
+  const enterDevice = () => {
+    setMenuOpen(false);
+    setPanel("none");
+    setDeviceOn(true);
+    setDeviceUrl(true);
+    document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+  const exitDevice = () => {
+    setDeviceOn(false);
+    setDevicePick(null);
+    setDeviceUrl(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+  };
+
+  if (deviceOn) {
+    return (
+      <DeviceMode
+        seats={seats}
+        turn={
+          liveTurn && {
+            thinking: liveTurn.thinking,
+            routed: liveTurn.routing?.seats ?? [],
+            streaming: liveTurn.streaming,
+          }
+        }
+        speakingSeat={speaking.seatId}
+        soundBlocked={speaking.blocked && voiceMode !== "off"}
+        busy={busy}
+        listening={listening}
+        liveOn={liveOn}
+        canTalk={canListen()}
+        canLive={canListen()}
+        voiceIcon={VOICE_ICON[voiceMode]}
+        voiceLabel={VOICE_LABEL[voiceMode]}
+        picked={devicePick}
+        draft={draft}
+        micHint={micHint}
+        error={error}
+        onPick={setDevicePick}
+        onDraft={setDraft}
+        onCycleVoice={cycleVoice}
+        onTalk={toggleMic}
+        onLive={toggleLive}
+        onBriefing={() => send("Good morning, team.", "briefing")}
+        onSend={(text) => send(text)}
+        onExit={exitDevice}
+      />
+    );
+  }
+
   return (
     <div className={`app panel-${panel}${memoryHidden ? " memory-hidden" : ""}`}>
       <header className="topbar" ref={topbar}>
@@ -652,6 +707,9 @@ export function App() {
           {state.mock && <span className="badge warn">Mock</span>}
         </div>
         <div className="actions">
+          <button className="ghost wide-only" onClick={enterDevice} title="Full screen: the team on the ball, with the device's keys">
+            Device mode
+          </button>
           <button className="ghost wide-only" onClick={toggleMemory} title="Show or hide the memory column">
             {memoryHidden ? "Show memory" : "Hide memory"}
           </button>
@@ -704,6 +762,7 @@ export function App() {
               [
                 ["Team", "The seats, and who's on the team", () => setPanel("team")],
                 ["Memory", "What the team knows, connections and chat history", () => setPanel("memory")],
+                ["Device mode", "Full screen: your team on the ball", enterDevice],
                 ...(state.connections.mail.configured ? [["Inbox review", "Who's waiting on a reply from you", reviewInbox] as const] : []),
                 ...(canSpeak() ? [[VOICE_LABEL[voiceMode], "Tap to change who reads aloud", cycleVoice, true] as const] : []),
                 ...(idleMinutes > 0 ? [["Sign out", "Of Sphere on this phone", () => signOut("none")] as const] : []),

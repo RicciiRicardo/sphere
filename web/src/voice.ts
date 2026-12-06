@@ -336,6 +336,7 @@ function playNext() {
       audio.onended = next;
       audio.onerror = fallBack;
       audio.src = url;
+      wakeAudio();
       // Autoplay can be refused (Safari, after a long wait); fall back rather than go silent.
       audio.play().catch(() => {
         if (paused) return;
@@ -532,6 +533,64 @@ export function releaseSpeech() {
 
 export const isSpeaking = () => current !== null;
 
+// Device mode: how loud the speaking seat is right now (0 to 1), for the
+// avatar's mouth. Natural voices are measured from the shared audio element
+// through an analyser. It's only connected after a tap in device mode (the
+// browser allows audio routing then) and only once the audio context is
+// running, since an element routed through a suspended context goes silent.
+// The browser's own voice can't be measured, so it gets a speaking rhythm.
+let audioCtx: AudioContext | null = null;
+let analyser: AnalyserNode | null = null;
+let samples: Float32Array<ArrayBuffer> | null = null;
+let level = 0;
+
+export async function enableVoiceLevel(): Promise<boolean> {
+  if (analyser) return true;
+  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return false;
+  try {
+    const ctx = (audioCtx ??= new Ctx());
+    await ctx.resume();
+    if (ctx.state !== "running" || analyser) return Boolean(analyser);
+    const node = ctx.createAnalyser();
+    node.fftSize = 512;
+    const source = ctx.createMediaElementSource(sharedPlayer());
+    source.connect(node);
+    node.connect(ctx.destination);
+    samples = new Float32Array(node.fftSize);
+    analyser = node;
+    return true;
+  } catch (err) {
+    console.warn("voice level unavailable", err);
+    return false;
+  }
+}
+
+// Keeps the audio context awake (phones suspend it in the background), so
+// natural voices routed through it never play into silence.
+function wakeAudio() {
+  if (audioCtx && audioCtx.state !== "running") void audioCtx.resume();
+}
+
+export function voiceLevel(): number {
+  let target = 0;
+  if (current) {
+    const playing = player && !player.paused;
+    if (playing && analyser && samples) {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const v of samples) sum += v * v;
+      target = Math.min(1, Math.sqrt(sum / samples.length) * 5);
+    } else if (!playing && !paused) {
+      const t = performance.now() / 1000;
+      target = Math.max(0, 0.35 + 0.3 * Math.sin(t * 13) + 0.2 * Math.sin(t * 5.3));
+    }
+  }
+  // Opens quickly, closes a little slower, like a real mouth.
+  level += (target - level) * (target > level ? 0.6 : 0.3);
+  return level;
+}
+
 // Roughly what Ricardo has heard of the line being spoken right now: the last
 // stretch of it up to the current playback position.
 export function progress(): { seatId: string; heard: string } | undefined {
@@ -660,6 +719,7 @@ export function pauseSpeech() {
 export function resumeSpeech() {
   if (!paused) return;
   paused = false;
+  wakeAudio();
   player?.play().catch(() => undefined);
   if (canSpeak()) speechSynthesis.resume();
 }
