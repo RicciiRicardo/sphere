@@ -62,7 +62,7 @@ It gives the app two tools. **send_to_sphere** takes a conversation (or the app'
 
 ## Device mode
 
-**Device mode** (top bar on a computer, ☰ menu on a phone, or `/?device=1`) shows the team the way the Sphere device will: full screen, with the agent who is speaking on a glowing ball. Each agent has its own character; the mouth follows its voice, the ring under the ball takes its colour, and the status says whether it's listening, thinking or talking. When several seats work on a turn, they circle the ball and each takes the ball as it speaks. Captions show what's being said (CC turns them off).
+**Device mode** (top bar on a computer, ☰ menu on a phone, or `/?device=1`) shows the team the way the Sphere device will: full screen, with the agent who is speaking on a glowing ball. Each agent has its own character; the mouth follows its voice (how open from its loudness, how wide from whether the sound is bright like "ee" or round like "oo", held back by the speaker's delay so it lines up with what you hear), the ring under the ball takes its colour, and the status says whether it's listening, thinking or talking. When several seats work on a turn, they circle the ball and each takes the ball as it speaks. Captions show what's being said (CC turns them off).
 
 The keys copy the device: six seat keys on the inner arc and Team, Live, Talk and Brief on the outer arc. A seat key sends your next messages to that agent alone ("Claude, …"); Team goes back to the whole team. The keyboard does the same, and the prototype device's physical keys will send these keystrokes:
 
@@ -73,6 +73,7 @@ The keys copy the device: six seat keys on the inner arc and Team, Live, Talk an
 | L | Live on or off |
 | Space | Talk, then Space again to send |
 | B | Morning briefing |
+| S | Stop: the agents stop talking and the turn ends (Brief becomes Stop while they talk; tapping the ball does the same) |
 | Esc | Leave device mode |
 
 The screen stays on while device mode is open. The characters are placeholders until the designed ones arrive. Long-press the installed app's icon for a shortcut straight into device mode.

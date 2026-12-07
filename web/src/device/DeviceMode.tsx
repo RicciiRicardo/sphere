@@ -38,6 +38,7 @@ interface Props {
   onLive(): void;
   onBriefing(): void;
   onSend(text: string): void;
+  onStop(): void;
   onExit(): void;
 }
 
@@ -141,6 +142,10 @@ export function DeviceMode(p: Props) {
 
   const pick = (id: string) => p.onPick(p.picked === id ? null : id);
 
+  // While anyone is talking or the team is still working, the Brief key turns
+  // into Stop (and tapping the ball stops them too).
+  const stoppable = Boolean(p.speakingSeat) || p.busy;
+
   // The keyboard map, which the prototype's physical keys will also send.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -153,7 +158,8 @@ export function DeviceMode(p: Props) {
       const n = Number(e.key);
       if (n >= 1 && n <= keys.length) return pick(keys[n - 1].id);
       const k = e.key.toLowerCase();
-      if (k === "t") p.onPick(null);
+      if (k === "s" && stoppable) p.onStop();
+      else if (k === "t") p.onPick(null);
       else if (k === "l" && p.canLive) p.onLive();
       else if (k === "b" && !p.busy) p.onBriefing();
       else if (e.key === " " && p.canTalk) {
@@ -169,7 +175,9 @@ export function DeviceMode(p: Props) {
     { label: "Team", hint: "T", on: !p.picked, run: () => p.onPick(null), show: true },
     { label: p.liveOn ? "End" : "Live", hint: "L", on: p.liveOn, run: p.onLive, show: p.canLive },
     { label: p.listening ? "Send" : "Talk", hint: "Space", on: p.listening, run: p.onTalk, show: p.canTalk && !p.liveOn },
-    { label: "Brief", hint: "B", on: false, run: p.onBriefing, show: true, disabled: p.busy },
+    stoppable
+      ? { label: "Stop", hint: "S", on: false, run: p.onStop, show: true, disabled: false }
+      : { label: "Brief", hint: "B", on: false, run: p.onBriefing, show: true, disabled: p.busy },
   ].filter((c) => c.show);
   const controlAngles = controls.length === 4 ? [-45, -15, 15, 45] : controls.length === 3 ? [-30, 0, 30] : [-15, 15];
 
@@ -212,7 +220,11 @@ export function DeviceMode(p: Props) {
         })}
 
         <div className="dv-well" />
-        <div className="dv-ball" style={{ left: BALL.x - BALL.size / 2, top: BALL.y - BALL.size / 2, width: BALL.size, height: BALL.size }}>
+        <div
+          className={`dv-ball ${stoppable ? "stoppable" : ""}`}
+          onClick={stoppable ? p.onStop : undefined}
+          title={stoppable ? "Tap to stop (S)" : undefined}
+          style={{ left: BALL.x - BALL.size / 2, top: BALL.y - BALL.size / 2, width: BALL.size, height: BALL.size }}>
           {onBall && <Avatar key={onBall} seatId={onBall} color={ringColor} state={state} />}
         </div>
 
@@ -238,7 +250,7 @@ export function DeviceMode(p: Props) {
           return (
             <button
               key={c.hint}
-              className={`dv-key control ${c.on ? "on" : ""}`}
+              className={`dv-key control ${c.on ? "on" : ""} ${c.label === "Stop" ? "stop" : ""}`}
               style={{ left: pos.left, top: pos.top }}
               onClick={c.run}
               disabled={c.disabled}

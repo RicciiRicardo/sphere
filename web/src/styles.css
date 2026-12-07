@@ -987,6 +987,13 @@ a.button-link {
     inset 0 0 0 2px var(--ring),
     0 0 12px color-mix(in srgb, var(--ring) 50%, transparent);
 }
+.dv-key.control.stop {
+  background: #c2413a;
+  color: #fff;
+}
+.dv-ball.stoppable {
+  cursor: pointer;
+}
 .dv-key:disabled {
   opacity: 0.45;
 }

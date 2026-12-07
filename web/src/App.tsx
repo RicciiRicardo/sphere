@@ -693,6 +693,11 @@ export function App() {
         onLive={toggleLive}
         onBriefing={() => send("Good morning, team.", "briefing")}
         onSend={(text) => send(text)}
+        onStop={() => {
+          // Stop key: the agents stop talking and the turn ends here.
+          turnAbort.current?.abort();
+          holdSpeech();
+        }}
         onExit={exitDevice}
       />
     );

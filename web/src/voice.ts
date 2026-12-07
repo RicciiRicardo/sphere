@@ -401,6 +401,10 @@ function browserSpeak(line: Line, done: () => void, text = speakable(line.text))
     utterance.onstart = () => {
       started = true;
       browserIndex = i;
+      lastWord = 0;
+    };
+    utterance.onboundary = (e) => {
+      if (e.name === "word") lastWord = performance.now();
     };
     if (voice) utterance.voice = voice;
     utterance.rate = 1.05;
@@ -542,7 +546,6 @@ export const isSpeaking = () => current !== null;
 let audioCtx: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
 let samples: Float32Array<ArrayBuffer> | null = null;
-let level = 0;
 
 export async function enableVoiceLevel(): Promise<boolean> {
   if (analyser) return true;
@@ -553,7 +556,8 @@ export async function enableVoiceLevel(): Promise<boolean> {
     await ctx.resume();
     if (ctx.state !== "running" || analyser) return Boolean(analyser);
     const node = ctx.createAnalyser();
-    node.fftSize = 512;
+    node.fftSize = 1024;
+    node.smoothingTimeConstant = 0.3;
     const source = ctx.createMediaElementSource(sharedPlayer());
     source.connect(node);
     node.connect(ctx.destination);
@@ -572,24 +576,77 @@ function wakeAudio() {
   if (audioCtx && audioCtx.state !== "running") void audioCtx.resume();
 }
 
-export function voiceLevel(): number {
+// The mouth follows the voice in three ways:
+// - Natural voices: speech-band loudness from the analyser, scaled to the
+//   voice's own recent peak (so quiet and loud voices both articulate), with a
+//   gate so pauses close the mouth fully.
+// - The width comes from how bright the sound is: "ee" sounds pull the mouth
+//   wide, "oo" sounds keep it round.
+// - The analyser hears the sound before the speaker plays it, so readings are
+//   held back by the output delay the browser reports.
+// The browser's own voice can't be measured, so the mouth opens on each word
+// it reports starting, or on a speaking rhythm if it reports none.
+let freq: Uint8Array<ArrayBuffer> | null = null;
+let peak = 0.05;
+let level = 0;
+let wide = 0.5;
+const history: { t: number; open: number; wide: number }[] = [];
+let lastWord = 0;
+
+function measure(): { open: number; wide: number } {
+  if (!analyser || !samples) return { open: 0, wide: 0.5 };
+  analyser.getFloatTimeDomainData(samples);
+  let sum = 0;
+  for (const v of samples) sum += v * v;
+  const rms = Math.sqrt(sum / samples.length);
+  peak = Math.max(rms, peak * 0.995, 0.02);
+  const norm = rms / peak;
+  const open = norm < 0.18 ? 0 : Math.min(1, (norm - 0.18) / 0.62);
+  freq ??= new Uint8Array(analyser.frequencyBinCount);
+  analyser.getByteFrequencyData(freq);
+  const hz = (audioCtx?.sampleRate ?? 48000) / analyser.fftSize;
+  let low = 0;
+  let high = 0;
+  for (let i = 0; i < freq.length; i++) {
+    const f = i * hz;
+    if (f >= 200 && f < 1000) low += freq[i];
+    else if (f >= 1800 && f < 5000) high += freq[i];
+  }
+  const shape = low + high > 0 ? high / (low + high) : 0.5;
+  return { open, wide: Math.min(1, shape * 2) };
+}
+
+export function voiceMouth(): { open: number; wide: number } {
+  const now = performance.now();
   let target = 0;
+  let targetWide = 0.5;
   if (current) {
     const playing = player && !player.paused;
     if (playing && analyser && samples) {
-      analyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (const v of samples) sum += v * v;
-      target = Math.min(1, Math.sqrt(sum / samples.length) * 5);
-    } else if (!playing && !paused) {
-      const t = performance.now() / 1000;
-      target = Math.max(0, 0.35 + 0.3 * Math.sin(t * 13) + 0.2 * Math.sin(t * 5.3));
+      const m = measure();
+      history.push({ t: now, ...m });
+      const delay = ((audioCtx?.outputLatency || 0) + (audioCtx?.baseLatency || 0)) * 1000;
+      while (history.length > 1 && history[1].t <= now - delay) history.shift();
+      target = history[0].open;
+      targetWide = history[0].wide;
+    } else if (!paused && (playing || (canSpeak() && speechSynthesis.speaking))) {
+      if (lastWord && now - lastWord < 1500) {
+        const since = now - lastWord;
+        target = since < 60 ? 0.9 : Math.max(0, 0.9 - (since - 60) / 220);
+      } else {
+        const t = now / 1000;
+        target = Math.max(0, 0.35 + 0.3 * Math.sin(t * 13) + 0.2 * Math.sin(t * 5.3));
+      }
     }
   }
-  // Opens quickly, closes a little slower, like a real mouth.
-  level += (target - level) * (target > level ? 0.6 : 0.3);
-  return level;
+  if (!current) history.length = 0;
+  // Opens fast, closes a touch slower, like a real mouth.
+  level += (target - level) * (target > level ? 0.7 : 0.45);
+  wide += (targetWide - wide) * 0.3;
+  return { open: level, wide };
 }
+
+export const voiceLevel = () => voiceMouth().open;
 
 // Roughly what Ricardo has heard of the line being spoken right now: the last
 // stretch of it up to the current playback position.
