@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { voiceLevel } from "../voice";
+import { voiceMouth } from "../voice";
 import { lookFor, type Look } from "./characters";
 
 export type AvatarState = "idle" | "listening" | "thinking" | "talking";
@@ -29,11 +29,13 @@ export function Avatar({ seatId, color, state }: { seatId: string; color: string
     const tick = (now: number) => {
       frame = requestAnimationFrame(tick);
       const s = stateRef.current;
-      const lvl = voiceLevel();
+      const m = voiceMouth();
       if (mouth) {
-        const open = s === "talking" ? lvl : 0;
-        mouth.setAttribute("ry", String(2.5 + open * 15));
-        mouth.setAttribute("rx", String(12 + open * 5));
+        const open = s === "talking" ? m.open : 0;
+        // Bright sounds ("ee") stretch the mouth wide; dark ones ("oo") keep it round.
+        const width = 9 + open * 4 + m.wide * 8;
+        mouth.setAttribute("ry", String(2.5 + open * 14));
+        mouth.setAttribute("rx", String(s === "talking" ? width : 12));
       }
       let blink = 1;
       if (now > nextBlink) {
