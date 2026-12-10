@@ -7,12 +7,25 @@ const PREFERRED_MODEL = process.env.SPHERE_TTS_MODEL?.trim() || "gpt-4o-mini-tts
 const FALLBACK_MODEL = "tts-1";
 let workingModel: string | undefined;
 
+const ttsOff = () => process.env.SPHERE_TTS?.trim() === "off";
+
 export function ttsAvailable() {
-  return !isMock() && process.env.SPHERE_TTS?.trim() !== "off" && isProviderReady("openai");
+  return !isMock() && !ttsOff() && isProviderReady("openai");
+}
+
+// Cartesia streams raw audio while it's being made, so the first words play
+// almost at once and sentences follow without gaps. Used whenever
+// CARTESIA_API_KEY is set; OpenAI stays as the backup. In mock mode,
+// SPHERE_MOCK_VOICE=1 streams a made-up voice so playback can be tested.
+const cartesiaKey = () => process.env.CARTESIA_API_KEY?.trim() ?? "";
+export const mockVoice = () => isMock() && process.env.SPHERE_MOCK_VOICE === "1";
+export function streamAvailable() {
+  return !ttsOff() && (mockVoice() || (!isMock() && Boolean(cartesiaKey())));
 }
 
 export function ttsInfo() {
-  return { enabled: ttsAvailable(), model: workingModel ?? PREFERRED_MODEL };
+  if (streamAvailable()) return { enabled: true, provider: "cartesia", model: CARTESIA_MODEL, stream: true };
+  return { enabled: ttsAvailable(), provider: "openai", model: workingModel ?? PREFERRED_MODEL, stream: false };
 }
 
 // Each seat must be easy to tell apart by ear: three women's and three men's
@@ -94,4 +107,111 @@ export async function speech(text: string, seatId: string): Promise<Buffer> {
     workingModel = FALLBACK_MODEL;
     return audio;
   }
+}
+
+// ---- Cartesia (streaming) ----
+
+const CARTESIA_URL = "https://api.cartesia.ai";
+const CARTESIA_VERSION = "2026-08-14";
+const CARTESIA_MODEL = process.env.CARTESIA_MODEL?.trim() || "sonic-3.6";
+export const STREAM_RATE = 24000;
+
+// Cartesia's recommended conversational voices, matched to each seat's
+// character (ChatGPT and Gemini keep their British voices). Grok and any
+// added seat get another English voice from Cartesia's library, picked once.
+// CARTESIA_VOICES='{"grok":"<voice id>"}' overrides any seat.
+const CARTESIA_SEATS: Record<string, { id: string; speed: number }> = {
+  muse: { id: "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4", speed: 1.0 }, // Skylar
+  claude: { id: "47c38ca4-5f35-497b-b1a3-415245fb35e1", speed: 0.97 }, // Daniel
+  perplexity: { id: "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", speed: 1.05 }, // Jacqueline
+  chatgpt: { id: "ef191366-f52f-447a-a398-ed8c0f2943a1", speed: 1.0 }, // Archie
+  gemini: { id: "62ae83ad-4f6a-430b-af41-a9bede9286ca", speed: 0.95 }, // Gemma
+};
+const SEAT_SPEED: Record<string, number> = { grok: 1.1 };
+const picked = new Map<string, string>();
+
+function overrides(): Record<string, string> {
+  try {
+    return JSON.parse(process.env.CARTESIA_VOICES || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function cartesiaHeaders() {
+  return {
+    Authorization: `Bearer ${cartesiaKey()}`,
+    "Cartesia-Version": CARTESIA_VERSION,
+    "Content-Type": "application/json",
+  };
+}
+
+async function cartesiaVoice(seatId: string): Promise<{ id: string; speed: number }> {
+  const speed = CARTESIA_SEATS[seatId]?.speed ?? SEAT_SPEED[seatId] ?? 1.0;
+  const forced = overrides()[seatId];
+  if (forced) return { id: forced, speed };
+  if (CARTESIA_SEATS[seatId]) return CARTESIA_SEATS[seatId];
+  const known = picked.get(seatId);
+  if (known) return { id: known, speed };
+  const taken = new Set([...Object.values(CARTESIA_SEATS).map((v) => v.id), ...picked.values()]);
+  const gender = seatId === "grok" ? "masculine" : "";
+  const url = `${CARTESIA_URL}/voices?language=en&limit=50${gender ? `&gender=${gender}` : ""}`;
+  const r = await fetch(url, { headers: cartesiaHeaders() });
+  if (!r.ok) throw new Error(`Cartesia voices: ${r.status} ${await r.text()}`);
+  const voices = ((await r.json()) as { data?: { id: string }[] }).data ?? [];
+  const free = voices.filter((v) => !taken.has(v.id));
+  if (!free.length) return CARTESIA_SEATS.claude;
+  let hash = 0;
+  for (const ch of seatId) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const id = free[hash % free.length].id;
+  picked.set(seatId, id);
+  return { id, speed };
+}
+
+// Raw 16-bit, 24 kHz mono audio of the text, streamed as it's made.
+export async function speechStream(text: string, seatId: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const input = text.slice(0, 4000);
+  if (mockVoice()) return mockStream(input, signal);
+  const voice = await cartesiaVoice(seatId);
+  const r = await fetch(`${CARTESIA_URL}/tts/bytes`, {
+    method: "POST",
+    headers: cartesiaHeaders(),
+    signal,
+    body: JSON.stringify({
+      model_id: CARTESIA_MODEL,
+      transcript: input,
+      voice: { id: voice.id },
+      language: "en",
+      output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: STREAM_RATE },
+      generation_config: { speed: voice.speed },
+    }),
+  });
+  if (!r.ok || !r.body) throw new Error(`Cartesia: ${r.status} ${await r.text().catch(() => "")}`);
+  return r.body;
+}
+
+// A made-up voice for local testing: a hum shaped into syllables, about the
+// length the text would take to say, sent in small pieces like the real thing.
+function mockStream(text: string, signal: AbortSignal): ReadableStream<Uint8Array> {
+  const seconds = Math.min(30, Math.max(1, text.split(/\s+/).length / 2.6));
+  const total = Math.round(seconds * STREAM_RATE);
+  const piece = Math.round(STREAM_RATE * 0.1);
+  let at = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      if (signal.aborted || at >= total) return controller.close();
+      await new Promise((r) => setTimeout(r, at === 0 ? 250 : 40));
+      const n = Math.min(piece, total - at);
+      const buf = new Uint8Array(n * 2);
+      const view = new DataView(buf.buffer);
+      for (let i = 0; i < n; i++) {
+        const t = (at + i) / STREAM_RATE;
+        const syllable = Math.max(0, Math.sin(t * Math.PI * 4.5)) ** 2 * (Math.sin(t * 1.7) > -0.8 ? 1 : 0);
+        const v = Math.sin(2 * Math.PI * 180 * t) * 0.6 + Math.sin(2 * Math.PI * 900 * t) * 0.25 * syllable;
+        view.setInt16(i * 2, Math.round(v * syllable * 9000), true);
+      }
+      at += n;
+      controller.enqueue(buf);
+    },
+  });
 }
