@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Seat } from "../api";
 import { colorFor } from "../colors";
 import { enableVoiceLevel, progress } from "../voice";
@@ -40,11 +40,16 @@ interface Props {
   onSend(text: string): void;
   onStop(): void;
   onExit(): void;
+  // The conversation, shown beside (or under) the ball.
+  children?: ReactNode;
+  hasConversation: boolean;
 }
 
-// The stage is laid out at 400 x 740 and scaled to fit the screen.
+// The stage is laid out at 400 x 740 (580 with the conversation beside it,
+// which takes over the captions) and scaled to fit its half of the screen.
 const W = 400;
-const H = 740;
+const H_FULL = 740;
+const H_SIDE = 580;
 const BALL = { x: 200, y: 240, size: 180 };
 const INNER = 150;
 const OUTER = 218;
@@ -59,6 +64,14 @@ const STATUS: Record<AvatarState, string> = {
   thinking: "Thinking…",
   talking: "Talking",
 };
+
+function readSide() {
+  try {
+    return localStorage.getItem("sphere.deviceSide") !== "off";
+  } catch {
+    return true;
+  }
+}
 
 function readCaptions() {
   try {
@@ -88,13 +101,40 @@ export function DeviceMode(p: Props) {
   const ringColor = onBall ? colorOf(onBall) : "#6d8bff";
   const moons = (p.turn?.routed ?? []).filter((id) => id !== onBall);
 
+  // The conversation beside the ball; off gives the ball the whole screen,
+  // the way the hardware will show it.
+  const [sideOn, setSideOn] = useState(readSide);
+  const toggleSide = () => {
+    setSideOn(!sideOn);
+    try {
+      localStorage.setItem("sphere.deviceSide", sideOn ? "off" : "on");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const H = sideOn ? H_SIDE : H_FULL;
+
+  const mainRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   useLayoutEffect(() => {
-    const fit = () => setScale(Math.min(window.innerWidth / W, window.innerHeight / H, 1.6));
+    const el = mainRef.current;
+    if (!el) return;
+    const fit = () => setScale(Math.min(el.clientWidth / W, el.clientHeight / H, 1.6));
     fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  }, []);
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [H]);
+
+  // Keep the reply being read aloud in view in the conversation.
+  const sideRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!sideOn || !p.speakingSeat) return;
+    const turns = sideRef.current?.querySelectorAll(".turn");
+    const last = turns?.[turns.length - 1];
+    const el = [...(last?.querySelectorAll<HTMLElement>("[data-seat]") ?? [])].filter((x) => x.dataset.seat === p.speakingSeat).at(-1);
+    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [sideOn, p.speakingSeat]);
 
   // The mouth follows the real voice once a tap lets the browser route audio.
   useEffect(() => {
@@ -182,15 +222,27 @@ export function DeviceMode(p: Props) {
   const controlAngles = controls.length === 4 ? [-45, -15, 15, 45] : controls.length === 3 ? [-30, 0, 30] : [-15, 15];
 
   return (
-    <div className="device" style={{ "--ring": ringColor } as CSSProperties}>
+    <div className={`device ${sideOn ? "with-side" : ""}`} style={{ "--ring": ringColor } as CSSProperties}>
+      <div className="dv-main" ref={mainRef}>
       <div className="dv-stage" style={{ width: W, height: H, transform: `scale(${scale})` }}>
         <div className="dv-top">
           <button className="dv-icon" onClick={p.onCycleVoice} aria-label={p.voiceLabel} title={p.voiceLabel}>
             {p.voiceIcon}
           </button>
-          <button className="dv-icon" onClick={toggleCaptions} aria-label="Captions" title="Show or hide captions" aria-pressed={captionsOn}>
-            CC
+          <button
+            className="dv-icon"
+            onClick={toggleSide}
+            aria-label="Conversation"
+            title={sideOn ? "Hide the conversation" : "Show the conversation beside the ball"}
+            aria-pressed={sideOn}
+          >
+            💬
           </button>
+          {!sideOn && (
+            <button className="dv-icon" onClick={toggleCaptions} aria-label="Captions" title="Show or hide captions" aria-pressed={captionsOn}>
+              CC
+            </button>
+          )}
           <span className="spacer" />
           <button className="dv-icon" onClick={p.onExit} aria-label="Leave device mode" title="Leave device mode (Esc)">
             ✕
@@ -262,7 +314,7 @@ export function DeviceMode(p: Props) {
         })}
 
         <div className="dv-bottom">
-          {captionsOn && <p className="dv-caption">{caption}</p>}
+          {captionsOn && !sideOn && <p className="dv-caption">{caption}</p>}
           {p.soundBlocked && <p className="dv-note">Tap anywhere to turn the sound on.</p>}
           {p.micHint && <p className="dv-note">{p.micHint}</p>}
           {p.error && <p className="dv-note error">{p.error}</p>}
@@ -285,6 +337,17 @@ export function DeviceMode(p: Props) {
           </form>
         </div>
       </div>
+      </div>
+      {sideOn && (
+        <aside className="dv-side" ref={sideRef} aria-label="Conversation">
+          {p.speakingSeat && (
+            <style>{`.dv-side .turn:last-of-type [data-seat="${CSS.escape(p.speakingSeat)}"] { box-shadow: 0 0 0 2px ${ringColor}; }`}</style>
+          )}
+          {p.children}
+          {!p.hasConversation && <p className="dv-side-empty">The conversation shows here: every reply in full, as the team talks.</p>}
+        </aside>
+      )}
     </div>
   );
 }
+
