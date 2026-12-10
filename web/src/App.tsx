@@ -314,7 +314,7 @@ export function App() {
     if (!turns.length) return;
     threadEnd.current?.scrollIntoView({ behavior: firstScroll.current ? "auto" : "smooth", block: "end" });
     firstScroll.current = false;
-  }, [turns]);
+  }, [turns, deviceOn]);
 
   const seats = state?.seats ?? [];
   const seatById = useMemo(() => Object.fromEntries(seats.map((s) => [s.id, s])), [seats]);
@@ -662,6 +662,29 @@ export function App() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
   };
 
+  // The conversation, shown in the thread and beside the ball in device mode.
+  const turnList = (
+    <>
+      {turns.map((t) => (
+        <TurnView
+          key={t.id}
+          turn={t}
+          seatById={seatById}
+          seats={seats}
+          busy={busy}
+          verdictFor={verdictFor}
+          onRate={rate}
+          drafts={state.drafts.filter((d) => d.turn_id === t.id && d.status !== "discarded")}
+          mailReady={state.connections.mail.configured}
+          onDrafts={(drafts) => setState((s) => (s ? { ...s, drafts } : s))}
+          onAssign={(seatId) => send(`${seatById[seatId]?.name ?? seatId}, you take this one. Go ahead with your plan.`)}
+          onAsk={send}
+        />
+      ))}
+      <div ref={threadEnd} />
+    </>
+  );
+
   if (deviceOn) {
     return (
       <DeviceMode
@@ -699,7 +722,10 @@ export function App() {
           holdSpeech();
         }}
         onExit={exitDevice}
-      />
+        hasConversation={turns.length > 0}
+      >
+        {turnList}
+      </DeviceMode>
     );
   }
 
@@ -838,23 +864,7 @@ export function App() {
             </p>
           </div>
         )}
-        {turns.map((t) => (
-          <TurnView
-            key={t.id}
-            turn={t}
-            seatById={seatById}
-            seats={seats}
-            busy={busy}
-            verdictFor={verdictFor}
-            onRate={rate}
-            drafts={state.drafts.filter((d) => d.turn_id === t.id && d.status !== "discarded")}
-            mailReady={state.connections.mail.configured}
-            onDrafts={(drafts) => setState((s) => (s ? { ...s, drafts } : s))}
-            onAssign={(seatId) => send(`${seatById[seatId]?.name ?? seatId}, you take this one. Go ahead with your plan.`)}
-            onAsk={send}
-          />
-        ))}
-        <div ref={threadEnd} />
+        {turnList}
       </main>
 
       <aside className="memory">
@@ -1057,6 +1067,7 @@ function TurnView({
               <details
                 key={`${r.seatId}-${i}`}
                 className={`reply ${r.error ? "failed" : ""}`}
+                data-seat={r.seatId}
                 style={{ borderColor: color(r.seatId) }}
                 open={roundtable || Boolean(r.error)}
               >
@@ -1109,7 +1120,7 @@ function TurnView({
         </div>
       ))}
       {!turn.final && turn.streaming && (
-        <div className="final" style={{ borderColor: color(turn.streaming.seatId) }}>
+        <div className="final" data-seat={turn.streaming.seatId} style={{ borderColor: color(turn.streaming.seatId) }}>
           <div className="final-head">
             <span className="dot pulse" style={{ background: color(turn.streaming.seatId) }} />
             {name(turn.streaming.seatId)}
@@ -1120,7 +1131,7 @@ function TurnView({
         </div>
       )}
       {turn.final && (
-        <div className="final" style={{ borderColor: color(turn.final.seatId) }}>
+        <div className="final" data-seat={turn.final.seatId} style={{ borderColor: color(turn.final.seatId) }}>
           <div className="final-head">
             <span className="dot" style={{ background: color(turn.final.seatId) }} />
             {name(turn.final.seatId)}

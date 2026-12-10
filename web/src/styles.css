@@ -813,6 +813,67 @@ a.button-link {
   user-select: none;
   -webkit-user-select: none;
 }
+.dv-main {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+/* The conversation beside the ball (wide screens) or under it (phones upright). */
+.device.with-side .dv-main {
+  flex: 1 1 46%;
+}
+.dv-side {
+  /* Always dark, to sit with the ball whatever the app's theme. */
+  --bg: #0f1115;
+  --panel: #161920;
+  --card: #1c2029;
+  --line: #2a2f3a;
+  --text: #e8eaef;
+  --muted: #8b92a1;
+  color-scheme: dark;
+  flex: 1 1 54%;
+  max-width: 760px;
+  align-self: stretch;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  background: rgba(10, 11, 15, 0.6);
+  color: var(--text);
+  padding: 20px 20px 32px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.dv-side .final,
+.dv-side .reply {
+  transition: box-shadow 0.3s;
+}
+.dv-side-empty {
+  color: var(--muted, #8a90a0);
+  text-align: center;
+  margin-top: 30vh;
+}
+@media (max-aspect-ratio: 1/1) {
+  .device.with-side {
+    flex-direction: column;
+  }
+  .device.with-side .dv-main {
+    flex: 0 0 56%;
+  }
+  .dv-side {
+    flex: 1 1 auto;
+    max-width: none;
+    border-left: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 14px 14px 24px;
+  }
+  .dv-side-empty {
+    margin-top: 8vh;
+  }
+}
 .dv-stage {
   position: relative;
   flex: none;
