@@ -13,7 +13,7 @@ import { mailAccount, mailConfigured, recentInbox, saveDraft, sendEmail } from "
 import { cleanUpSender } from "./review.js";
 import { calendarConfigured, upcomingEvents } from "./calendar.js";
 import { engineInfo } from "./engine.js";
-import { speech, ttsAvailable, ttsInfo } from "./tts.js";
+import { speech, speechStream, STREAM_RATE, streamAvailable, ttsAvailable, ttsInfo } from "./tts.js";
 import { sttAvailable, transcribe } from "./stt.js";
 import { emailEnabled, getSetting, recentEmailAccess, setSetting } from "./settings.js";
 
@@ -190,6 +190,42 @@ app.post("/api/tts", async (req, res) => {
   } catch (err) {
     console.error("speech failed", err);
     res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// The same, streamed: raw 16-bit mono audio (rate in X-Sample-Rate) sent
+// while it's being made, so the browser starts playing at the first piece.
+app.post("/api/tts/stream", async (req, res) => {
+  const text = String(req.body?.text ?? "").trim();
+  const seatId = String(req.body?.seatId ?? "");
+  if (!streamAvailable()) {
+    res.status(503).json({ error: "Streaming voices aren't set up." });
+    return;
+  }
+  if (!text) {
+    res.status(400).json({ error: "Nothing to say." });
+    return;
+  }
+  const abort = new AbortController();
+  res.on("close", () => abort.abort());
+  try {
+    const stream = await speechStream(text, seatId, abort.signal);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("X-Sample-Rate", String(STREAM_RATE));
+    res.setHeader("Cache-Control", "no-store");
+    res.flushHeaders();
+    const reader = stream.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || abort.signal.aborted) break;
+      res.write(value);
+    }
+    res.end();
+  } catch (err) {
+    if (abort.signal.aborted) return;
+    console.error("streamed speech failed", err);
+    if (res.headersSent) res.end();
+    else res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

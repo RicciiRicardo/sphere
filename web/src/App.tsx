@@ -255,7 +255,8 @@ export function App() {
   const cutIn = useRef<Interruption | undefined>(undefined);
   useEffect(() => onSpeaking(setSpeaking), []);
   const naturalVoices = Boolean(state?.connections.voice?.enabled);
-  useEffect(() => setNaturalVoices(naturalVoices), [naturalVoices]);
+  const streamedVoices = Boolean(state?.connections.voice?.stream);
+  useEffect(() => setNaturalVoices(naturalVoices, streamedVoices), [naturalVoices, streamedVoices]);
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<"none" | "team" | "memory">("none");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1203,7 +1204,9 @@ function ConnectionsBox({
       </p>
       <p className="conn-line">
         <span className={`dot ${connections.voice?.enabled ? "ok" : "off"}`} />
-        Voices: {connections.voice?.enabled ? `natural (OpenAI ${connections.voice.model})` : "browser built-in"}
+        Voices: {connections.voice?.enabled
+          ? `natural (${connections.voice.provider === "cartesia" ? "Cartesia" : "OpenAI"} ${connections.voice.model}${connections.voice.stream ? ", streamed" : ""})`
+          : "browser built-in"}
       </p>
       <p className="conn-line">
         <span className={`dot ${connections.mail.configured && connections.mail.enabled ? "ok" : "off"}`} />

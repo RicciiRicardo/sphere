@@ -1,3 +1,4 @@
+import { PcmPlayer, type Playable } from "./pcm";
 // Voice in and out using the browser's built-in speech services (Chrome and
 // Safari), so phase 1 needs no separate voice provider.
 
@@ -105,6 +106,9 @@ interface Line {
 
 interface Segment {
   text: string;
+  // Streamed audio (Cartesia), when the server streams.
+  pcm?: Promise<Response | undefined>;
+  // An MP3 to play instead: the normal path, or the backup if streaming failed.
   url: Promise<string | undefined>;
   abort: AbortController;
 }
@@ -112,11 +116,13 @@ interface Segment {
 // Natural voices come from the server when it has them set up; otherwise,
 // and whenever a request fails, the browser's own speech is used.
 let naturalVoices = false;
-export function setNaturalVoices(on: boolean) {
-  naturalVoices = on;
+let streamedVoices = false;
+export function setNaturalVoices(on: boolean, streamed = false) {
+  naturalVoices = on || streamed;
+  streamedVoices = streamed;
 }
 
-let player: HTMLAudioElement | null = null;
+let player: Playable | null = null;
 
 // Browsers (Safari above all) only let a page play sound it starts on its
 // own once the person has clicked or typed on it. So every line plays through
@@ -154,6 +160,9 @@ function silentClip() {
 }
 
 function unlock() {
+  // Web Audio (streamed voices, the mouth) may only start after a tap.
+  const ctx = ensureCtx();
+  if (ctx && ctx.state !== "running") void ctx.resume().catch(() => undefined);
   if (unlocked || current) return;
   const el = sharedPlayer();
   el.src = silentClip();
@@ -183,15 +192,24 @@ let browserIndex = -1;
 
 function fetchSegment(text: string, seatId: string): Segment {
   const abort = new AbortController();
-  const url = fetch("/api/tts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, seatId }),
-    signal: abort.signal,
-  })
-    .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : undefined))
+  const post = (path: string) =>
+    fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, seatId }),
+      signal: abort.signal,
+    });
+  const mp3 = () =>
+    post("/api/tts")
+      .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : undefined))
+      .catch(() => undefined);
+  if (!streamedVoices || !ensureCtx()) return { text, url: mp3(), abort };
+  const pcm = post("/api/tts/stream")
+    .then((r) => (r.ok && r.body ? r : undefined))
     .catch(() => undefined);
-  return { text, url, abort };
+  // Only if streaming fails: the MP3 voice, then the browser's.
+  const url = pcm.then((r) => (r || abort.signal.aborted ? undefined : mp3()));
+  return { text, pcm, url, abort };
 }
 
 // The opening sentence or two (at least a few words), then pieces of a few
@@ -229,6 +247,7 @@ function silence() {
     player.onended = null;
     player.onerror = null;
     player.pause();
+    if (player instanceof PcmPlayer) player.dispose();
     player = null;
   }
   speechSynthesis.cancel();
@@ -310,9 +329,10 @@ function playNext() {
     }
     segmentIndex = i;
     const rest = () => segments.slice(i).map((seg) => seg.text).join(" ");
-    segments[i].url.then((url) => {
+    const seg = segments[i];
+    Promise.all([seg.pcm, seg.url]).then(([res, url]) => {
       if (gen !== generation) return;
-      if (!url) return browserSpeak(line, done, rest());
+      if (!res && !url) return browserSpeak(line, done, rest());
       let settled = false;
       let watch: ReturnType<typeof setInterval> | undefined;
       const settle = () => {
@@ -324,18 +344,22 @@ function playNext() {
         return true;
       };
       const next = () => {
-        if (settle()) playSegment(i + 1);
+        if (!settle()) return;
+        if (audio instanceof PcmPlayer) audio.dispose();
+        playSegment(i + 1);
       };
       const fallBack = () => {
         if (gen !== generation || !settle()) return;
         audio.pause();
+        if (audio instanceof PcmPlayer) audio.dispose();
         if (player === audio) player = null;
         browserSpeak(line, done, rest());
       };
-      const audio = (player = sharedPlayer());
+      const audio: Playable = res ? new PcmPlayer(audioCtx!, voiceOut!, res, Number(res.headers.get("X-Sample-Rate")) || 24000) : sharedPlayer();
+      player = audio;
       audio.onended = next;
       audio.onerror = fallBack;
-      audio.src = url;
+      if (audio instanceof HTMLAudioElement) audio.src = url!;
       wakeAudio();
       // Autoplay can be refused (Safari, after a long wait); fall back rather than go silent.
       audio.play().catch(() => {
@@ -545,24 +569,47 @@ export const isSpeaking = () => current !== null;
 // The browser's own voice can't be measured, so it gets a speaking rhythm.
 let audioCtx: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
+// Streamed voices play into this, which runs through the analyser.
+let voiceOut: GainNode | null = null;
 let samples: Float32Array<ArrayBuffer> | null = null;
+// Whether the shared audio element (MP3 voices) also runs through it.
+let elementRouted = false;
 
-export async function enableVoiceLevel(): Promise<boolean> {
-  if (analyser) return true;
+function ensureCtx(): AudioContext | null {
+  if (audioCtx) return audioCtx;
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return false;
+  if (!Ctx) return null;
   try {
-    const ctx = (audioCtx ??= new Ctx());
-    await ctx.resume();
-    if (ctx.state !== "running" || analyser) return Boolean(analyser);
+    // iPhones mute Web Audio with the silent switch unless the page says it's playback.
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = "playback";
+    const ctx = new Ctx();
     const node = ctx.createAnalyser();
     node.fftSize = 1024;
     node.smoothingTimeConstant = 0.3;
-    const source = ctx.createMediaElementSource(sharedPlayer());
-    source.connect(node);
     node.connect(ctx.destination);
+    const out = ctx.createGain();
+    out.connect(node);
     samples = new Float32Array(node.fftSize);
     analyser = node;
+    voiceOut = out;
+    audioCtx = ctx;
+    return ctx;
+  } catch (err) {
+    console.warn("web audio unavailable", err);
+    return null;
+  }
+}
+
+export async function enableVoiceLevel(): Promise<boolean> {
+  if (elementRouted) return true;
+  const ctx = ensureCtx();
+  if (!ctx || !analyser) return false;
+  try {
+    await ctx.resume();
+    if (ctx.state !== "running" || elementRouted) return elementRouted;
+    ctx.createMediaElementSource(sharedPlayer()).connect(analyser);
+    elementRouted = true;
     return true;
   } catch (err) {
     console.warn("voice level unavailable", err);
@@ -622,7 +669,8 @@ export function voiceMouth(): { open: number; wide: number } {
   let targetWide = 0.5;
   if (current) {
     const playing = player && !player.paused;
-    if (playing && analyser && samples) {
+    const measurable = player instanceof PcmPlayer || elementRouted;
+    if (playing && measurable && analyser && samples) {
       const m = measure();
       history.push({ t: now, ...m });
       const delay = ((audioCtx?.outputLatency || 0) + (audioCtx?.baseLatency || 0)) * 1000;
